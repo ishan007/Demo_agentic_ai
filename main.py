@@ -27,10 +27,9 @@ from hostel.mcp_client import stdio_server
 DATA = Path(__file__).parent / "data"
 
 
-def make_model() -> ChatOpenAI:
+def make_model() -> ChatGoogleGenerativeAI:
     load_dotenv()
-    return ChatOpenAI(model="gpt-5-nano-2025-08-07", api_key=os.getenv("openai_api_key"),
-                      base_url=os.getenv("openai_base_url"))
+    return ChatGoogleGenerativeAI(model="gemini-2.5-flash", google_api_key=os.getenv("GOOGLE_API_KEY"))
 
 
 def describe(payload: dict) -> str:
