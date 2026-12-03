@@ -1,0 +1,6 @@
+langchain
+langchain-openai
+langgraph
+mcp
+python-dotenv
+pytest-asyncio
