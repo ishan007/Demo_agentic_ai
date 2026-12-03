@@ -90,7 +90,7 @@ def build_agent(
     checkpointer: Any = None,
 ):
     specs = [t.spec() for t in registry.tools.values()]
-    bound = model.bind_tools(specs, parallel_tool_calls=False) if specs else model
+    bound = model.bind_tools(specs) if specs else model
 
     async def model_node(state: AgentState) -> dict:
         if state["model_calls"] >= limits.max_model_calls:
