@@ -1,0 +1,51 @@
+[
+  {
+    "id": "M001",
+    "name": "Masala Omelette",
+    "price": 5.5,
+    "allergens": ["egg"],
+    "stock": 20
+  },
+  {
+    "id": "M002",
+    "name": "Granola Bowl with Yogurt",
+    "price": 6.0,
+    "allergens": ["milk", "tree nuts", "gluten"],
+    "stock": 12
+  },
+  {
+    "id": "M003",
+    "name": "Veggie Wrap",
+    "price": 7.5,
+    "allergens": ["gluten", "sesame"],
+    "stock": 15
+  },
+  {
+    "id": "M004",
+    "name": "Chicken Pad Thai",
+    "price": 10.0,
+    "allergens": ["peanuts", "egg", "soy", "fish"],
+    "stock": 8
+  },
+  {
+    "id": "M005",
+    "name": "Margherita Pizza",
+    "price": 9.0,
+    "allergens": ["gluten", "milk"],
+    "stock": 0
+  },
+  {
+    "id": "M006",
+    "name": "Lentil Soup",
+    "price": 6.5,
+    "allergens": [],
+    "stock": 18
+  },
+  {
+    "id": "M007",
+    "name": "Fresh Fruit Plate",
+    "price": 4.5,
+    "allergens": [],
+    "stock": 10
+  }
+]
