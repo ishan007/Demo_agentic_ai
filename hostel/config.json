@@ -1,0 +1,17 @@
+{
+  "approval_required": ["request_booking_action", "place_order"],
+  "agents": {
+    "orchestrator": {
+      "max_model_calls": 6,
+      "tool_limits": { "ask_booking_agent": 2, "ask_kitchen_agent": 2 }
+    },
+    "booking": {
+      "max_model_calls": 4,
+      "tool_limits": { "get_booking": 2, "request_booking_action": 1 }
+    },
+    "kitchen": {
+      "max_model_calls": 5,
+      "tool_limits": { "get_menu": 2, "place_order": 1 }
+    }
+  }
+}

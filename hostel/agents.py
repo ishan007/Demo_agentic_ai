@@ -1,0 +1,128 @@
+"""Wires the orchestrator and the Booking / Kitchen specialists together."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from langchain_core.messages import HumanMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.memory import InMemorySaver
+from mcp import Client
+
+from .agent_loop import AgentTool, Limits, ToolRegistry, build_agent, fresh_input, text_of
+from .context import context_from
+from .mcp_client import load_tools
+
+CONFIG_PATH = Path(__file__).with_name("config.json")
+
+# Allow-lists live in code, not config or prompts: a specialist is only ever given these tools.
+ALLOWED_TOOLS: dict[str, frozenset[str]] = {
+    "booking": frozenset({"get_booking", "request_booking_action"}),
+    "kitchen": frozenset({"get_menu", "place_order"}),
+}
+
+BOOKING_PROMPT = """You are the Booking specialist for Sunrise Hostel (fictional). You receive ONE complete instruction \
+from the orchestrator; you cannot see the chat and cannot ask the guest anything. The guest is already identified, \
+so never ask for ids or room numbers; the app supplies them and you cannot change them.
+- To show booking details, call get_booking.
+- For check-in or checkout, call get_booking first, then request_booking_action. The guest is asked to approve it \
+automatically; do not ask for approval yourself.
+- If the instruction does not clearly say check-in or checkout, do not call request_booking_action. Reply starting \
+with "NEEDS_INFO:" and say what is missing.
+- Only state that an action happened if request_booking_action returned ok=true. If the tool returns an error or a \
+REJECTED message, report that plainly and do not retry.
+Reply briefly and factually."""
+
+KITCHEN_PROMPT = """You are the Kitchen specialist for Sunrise Hostel (fictional). You receive ONE complete instruction \
+from the orchestrator; you cannot see the chat and cannot ask the guest anything. The guest is already identified, \
+so never ask for ids or room numbers; orders go to the guest's own room automatically.
+- For the menu, stock, prices, allergens or whether the kitchen is open, call get_menu.
+- To order, call get_menu first, map the requested dishes to item ids, then call place_order with item_id and \
+quantity. The guest is asked to approve it automatically; do not ask for approval yourself.
+- If the instruction does not say what to order (or the dish is not on the menu), do not call place_order. Reply \
+starting with "NEEDS_INFO:" and say what is missing.
+- If the kitchen is closed or an item is out of stock, do not place the order; say so and suggest in-stock \
+alternatives. Mention allergens when asked, and flag peanuts if an ordered item contains them.
+- Only state that an order was placed if place_order returned ok=true. If the tool returns an error or a REJECTED \
+message, report that plainly and do not retry.
+Reply briefly and factually."""
+
+ORCHESTRATOR_PROMPT = """You are the front-desk assistant for Sunrise Hostel (a fictional hostel; all data is mock). \
+You are talking to {guest_name}, who is already logged in. Never ask for their id or room number. They can only see and order for their own room; \
+if they ask about another room or guest, say you can't help with that.
+You have no business tools of your own. You help only through two specialists:
+- ask_booking_agent: the guest's booking (room, dates, status), check-in, checkout.
+- ask_kitchen_agent: the menu, stock, allergens, whether the kitchen is open, and food orders.
+Rules:
+- Write each `request` as a complete, self-contained instruction. The specialists cannot see this chat, so resolve \
+references from earlier turns (e.g. "the same again" -> name the actual dish and quantity).
+- If a request needs both areas, call each specialist, then combine the answers into one reply.
+- If something needed is missing or unclear (what to order, check-in or checkout), ask the guest. Do not guess.
+- Politely decline anything unrelated to their booking or kitchen orders.
+- Check-in, checkout and orders ask the guest to approve in the app. Report only what a specialist confirms. If \
+a specialist reports an error, a closed kitchen, out of stock, a rejection, or a limit message, relay it plainly. \
+Never say an action happened unless the specialist confirmed it.
+Keep replies short and friendly."""
+
+
+def load_config(path: Path = CONFIG_PATH) -> dict:
+    return json.loads(Path(path).read_text())
+
+
+def _limits(cfg: dict, who: str) -> Limits:
+    a = cfg["agents"][who]
+    return Limits(max_model_calls=a["max_model_calls"], tool_limits=a["tool_limits"])
+
+
+def _delegate_tool(name: str, description: str, specialist: Any) -> AgentTool:
+    async def run(args: dict, config: RunnableConfig) -> str:
+        request = (args.get("request") or "").strip()
+        if not request:
+            return "Error: 'request' is empty."
+        ctx = context_from(config)
+        if ctx is None:
+            return "Error: no logged-in guest in this session."
+        # Specialist sees only this instruction (no chat history) and starts with fresh counters.
+        # It gets the app's GuestContext, handed over explicitly, never anything from the model.
+        # Passing the config also lets a specialist's interrupt pause the orchestrator's graph.
+        child = {**config, "configurable": {**(config.get("configurable") or {}), "guest": ctx}}
+        result = await specialist.ainvoke(fresh_input([HumanMessage(content=request)]), child)
+        return text_of(result["messages"][-1])
+
+    return AgentTool(
+        name=name, description=description, run=run,
+        parameters={"type": "object", "required": ["request"], "properties": {
+            "request": {"type": "string", "description": "A complete, self-contained instruction for the specialist."}}},
+    )
+
+
+async def build_specialist(role: str, model: Any, client: Client, cfg: dict, checkpointer: Any = None):
+    registry = await load_tools(client, ALLOWED_TOOLS[role])  # only this role's tools
+    prompt = {"booking": BOOKING_PROMPT, "kitchen": KITCHEN_PROMPT}[role]
+    graph = build_agent(
+        name=role, model=model, system_prompt=prompt, registry=registry, limits=_limits(cfg, role),
+        approval_required=frozenset(cfg["approval_required"]) & registry.names, checkpointer=checkpointer,
+    )
+    return graph, registry
+
+
+async def build_system(model: Any, client: Client, guest_name: str, cfg: dict | None = None, checkpointer: Any = None):
+    """Returns the orchestrator graph (the only thing the guest talks to)."""
+    cfg = cfg or load_config()
+    # Only the orchestrator gets a checkpointer; specialists inherit it when called as tools,
+    # which is what lets one thread pause and resume across the nesting.
+    booking, _ = await build_specialist("booking", model, client, cfg)
+    kitchen, _ = await build_specialist("kitchen", model, client, cfg)
+    registry = ToolRegistry({
+        "ask_booking_agent": _delegate_tool(
+            "ask_booking_agent", "Ask the Booking specialist about the guest's booking, or to check in / check out.", booking),
+        "ask_kitchen_agent": _delegate_tool(
+            "ask_kitchen_agent", "Ask the Kitchen specialist about the menu, stock, opening hours, or to place an order.", kitchen),
+    })
+    return build_agent(
+        name="orchestrator", model=model, system_prompt=ORCHESTRATOR_PROMPT.format(guest_name=guest_name),
+        registry=registry, limits=_limits(cfg, "orchestrator"),
+        checkpointer=checkpointer or InMemorySaver(),
+    )
