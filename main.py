@@ -32,10 +32,14 @@ def make_model() -> ChatGoogleGenerativeAI:
     return ChatGoogleGenerativeAI(model="gemini-2.5-flash", google_api_key=os.getenv("GOOGLE_API_KEY"))
 
 
+
 def describe(payload: dict) -> str:
     """Readable text for the approval prompt (display only; the decision is enforced in code)."""
     tool, args = payload["tool"], payload["args"]
     if tool == "request_booking_action":
+        if args.get("action") == "checkout":
+            when = args.get("checkout_at")
+            return f"CHECKOUT scheduled for {when.replace('T', ' ')}" if when else "CHECKOUT immediately (NOW)"
         return f"{args.get('action', '?').replace('_', '-').upper()} for your booking"
     if tool == "place_order":
         menu = {m["id"]: m for m in json.loads((DATA / "menu.json").read_text())}
@@ -79,6 +83,7 @@ async def chat(guest_id: str) -> None:
             payload: object = fresh_input([HumanMessage(content=text)])
             while True:  # loops once per approval pause
                 result = await graph.ainvoke(payload, config)
+                print(f"[trace] model_calls={result['model_calls']} tool_counts={result['tool_counts']}")
                 if "__interrupt__" not in result:
                     break
                 payload = Command(resume=ask_approval(result["__interrupt__"][0].value))
