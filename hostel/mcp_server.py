@@ -64,10 +64,22 @@ def build_server(data_dir: Path | str = DEFAULT_DATA_DIR, now: Callable[[], date
         if room != g["room"]:
             return None, {"ok": False, "error": f"Access denied: room {room} is not your room. "
                                                 "You can only view or order for your own room."}
+        apply_due_checkout(g)
         return g, None
 
+    def apply_due_checkout(g: dict) -> None:
+        """A scheduled checkout takes effect once its time has passed."""
+        due = g.get("scheduled_checkout")
+        if due and g["status"] == "checked-in" and now() >= datetime.fromisoformat(due):
+            g["status"] = "checked-out"
+            g["checkout"] = due[:10]
+            g.pop("scheduled_checkout")
+
     def view(g: dict) -> dict:
-        return {k: g[k] for k in ("id", "name", "room", "check_in", "checkout", "status")}
+        v = {k: g[k] for k in ("id", "name", "room", "check_in", "checkout", "status")}
+        if g.get("scheduled_checkout"):
+            v["scheduled_checkout"] = g["scheduled_checkout"]
+        return v
 
     # ---------------------------------------------------------------- booking
     @server.tool()
@@ -76,14 +88,31 @@ def build_server(data_dir: Path | str = DEFAULT_DATA_DIR, now: Callable[[], date
         g, err = authorize(guest_id, room)
         if err:
             return err
-        return {"ok": True, "booking": view(g)}
+        return {"ok": True, "now": now().strftime("%Y-%m-%dT%H:%M"), "booking": view(g)}
 
     @server.tool()
-    def request_booking_action(guest_id: str, room: str, action: Literal["check_in", "checkout"]) -> dict:
-        """Check the guest in or out. Changes the booking status."""
+    def request_booking_action(
+        guest_id: str, room: str, action: Literal["check_in", "checkout"], checkout_at: str | None = None,
+    ) -> dict:
+        """Check the guest in or out. Without checkout_at the change is immediate. For a LATER checkout pass
+        checkout_at as a local ISO datetime 'YYYY-MM-DDTHH:MM' (e.g. '2026-12-07T07:00'); the guest then stays
+        checked in until that time. checkout_at is only valid with action 'checkout'."""
         g, err = authorize(guest_id, room)
         if err:
             return err
+        if checkout_at is not None:
+            if action != "checkout":
+                return {"ok": False, "error": "checkout_at can only be used with action 'checkout'."}
+            try:
+                when = datetime.fromisoformat(checkout_at)
+            except ValueError:
+                return {"ok": False, "error": f"Invalid checkout_at '{checkout_at}'. Use 'YYYY-MM-DDTHH:MM'."}
+            if when <= now():
+                return {"ok": False, "error": f"checkout_at must be in the future (now is {now():%Y-%m-%dT%H:%M})."}
+            if g["status"] != "checked-in":
+                return {"ok": False, "error": f"Cannot schedule checkout: booking status is '{g['status']}', not 'checked-in'."}
+            g["scheduled_checkout"] = when.strftime("%Y-%m-%dT%H:%M")
+            return {"ok": True, "message": f"Checkout scheduled for {g['scheduled_checkout']}.", "booking": view(g)}
         today = now().date().isoformat()
         if action == "check_in":
             if g["status"] != "booked":
@@ -95,6 +124,7 @@ def build_server(data_dir: Path | str = DEFAULT_DATA_DIR, now: Callable[[], date
             if g["status"] != "checked-in":
                 return {"ok": False, "error": f"Cannot check out: booking status is '{g['status']}', not 'checked-in'."}
             g["status"] = "checked-out"
+            g.pop("scheduled_checkout", None)
         else:
             return {"ok": False, "error": f"Unknown action '{action}'. Use 'check_in' or 'checkout'."}
         return {"ok": True, "message": f"{action} completed.", "booking": view(g)}
