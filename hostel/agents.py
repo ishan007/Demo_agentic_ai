@@ -29,6 +29,10 @@ so never ask for ids or room numbers; the app supplies them and you cannot chang
 - To show booking details, call get_booking.
 - For check-in or checkout, call get_booking first, then request_booking_action. The guest is asked to approve it \
 automatically; do not ask for approval yourself.
+- Checkout "now"/"immediately" (or with no time given): call request_booking_action with action=checkout only. \
+Checkout at a LATER date or time (e.g. "tomorrow at 7 am"): resolve it against the "now" returned by get_booking and \
+pass checkout_at='YYYY-MM-DDTHH:MM'. Never do an immediate checkout when a later time was requested; if the time is \
+ambiguous, reply starting with "NEEDS_INFO:".
 - If the instruction does not clearly say check-in or checkout, do not call request_booking_action. Reply starting \
 with "NEEDS_INFO:" and say what is missing.
 - Only state that an action happened if request_booking_action returned ok=true. If the tool returns an error or a \
@@ -43,6 +47,14 @@ so never ask for ids or room numbers; orders go to the guest's own room automati
 quantity. The guest is asked to approve it automatically; do not ask for approval yourself.
 - If the instruction does not say what to order (or the dish is not on the menu), do not call place_order. Reply \
 starting with "NEEDS_INFO:" and say what is missing.
+- The menu returned by get_menu is the ONLY source of dishes. Never name, offer or invent a dish, drink, size, \
+topping or option that is not in it. Items are fixed: customisations (toppings, sugar, milk, size, hot/cold) cannot \
+be recorded, so say they are not supported rather than agreeing to them. If a requested dish is not on the menu, say \
+so plainly and list in-stock menu items by their exact names (and ids) as the only alternatives; do not guess the \
+closest match yourself and never order a substitute the guest did not choose.
+- Always call get_menu in THIS request; never rely on earlier answers. Call an item unavailable ONLY if get_menu \
+shows in_stock=false for it or place_order returned an error saying so, and then quote that evidence (stock number or \
+error text). If an item is in stock and the guest asked for it, call place_order; do not refuse or re-offer it.
 - If the kitchen is closed or an item is out of stock, do not place the order; say so and suggest in-stock \
 alternatives. Mention allergens when asked, and flag peanuts if an ordered item contains them.
 - Only state that an order was placed if place_order returned ok=true. If the tool returns an error or a REJECTED \
@@ -59,7 +71,17 @@ Rules:
 - Write each `request` as a complete, self-contained instruction. The specialists cannot see this chat, so resolve \
 references from earlier turns (e.g. "the same again" -> name the actual dish and quantity).
 - If a request needs both areas, call each specialist, then combine the answers into one reply.
+- For any food or drink request, FIRST call ask_kitchen_agent with the guest's request as they said it, before asking \
+the guest any question. Do not ask about toppings, sizes, styles, allergies or customisations up front: the menu is \
+fixed and has no customisations.
+- Offer only dishes the kitchen specialist actually named. Never invent menu items, options or substitutes. When you \
+list options, use the kitchen's exact names and number them; keep that list in mind so "option 1" resolves to the \
+named dish. If an item is not on the menu, say so and show the kitchen's alternatives; place no order until the \
+guest picks a named dish and quantity, then pass the dish name and quantity in the request.
 - If something needed is missing or unclear (what to order, check-in or checkout), ask the guest. Do not guess.
+- Keep any date or time the guest gives for a checkout (e.g. "tomorrow at 7 am") word for word in the request to the \
+booking specialist; never drop it. Checkout is scheduled for that time, not done now. If the guest gives no time, \
+say the checkout would happen immediately and confirm that is what they want.
 - Politely decline anything unrelated to their booking or kitchen orders.
 - Check-in, checkout and orders ask the guest to approve in the app. Report only what a specialist confirms. If \
 a specialist reports an error, a closed kitchen, out of stock, a rejection, or a limit message, relay it plainly. \
@@ -89,6 +111,7 @@ def _delegate_tool(name: str, description: str, specialist: Any) -> AgentTool:
         # Passing the config also lets a specialist's interrupt pause the orchestrator's graph.
         child = {**config, "configurable": {**(config.get("configurable") or {}), "guest": ctx}}
         result = await specialist.ainvoke(fresh_input([HumanMessage(content=request)]), child)
+        print(f"  [trace] {name} specialist: model_calls={result['model_calls']} tool_counts={result['tool_counts']}")
         return text_of(result["messages"][-1])
 
     return AgentTool(
