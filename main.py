@@ -15,7 +15,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage
-from langchain_openai import ChatOpenAI
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.types import Command
 from mcp import Client
 
@@ -29,7 +29,7 @@ DATA = Path(__file__).parent / "data"
 
 def make_model() -> ChatGoogleGenerativeAI:
     load_dotenv()
-    return ChatGoogleGenerativeAI(model="gemini-2.5-flash", google_api_key=os.getenv("GOOGLE_API_KEY"))
+    return ChatGoogleGenerativeAI(model="gemini-2.5-flash", google_api_key=os.getenv("api_key"))
 
 
 
