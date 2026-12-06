@@ -31,7 +31,7 @@ class ToolNotAllowed(KeyError):
 class AgentTool:
     name: str
     description: str
-    parameters: dict  # JSON schema shown to the model
+    parameters: dict 
     run: Callable[[dict, RunnableConfig], Awaitable[str]]
 
     def spec(self) -> dict:
@@ -57,7 +57,7 @@ class ToolRegistry:
 @dataclass(frozen=True)
 class Limits:
     max_model_calls: int
-    tool_limits: dict[str, int]  # per-tool cap per request; tools not listed use `default_tool_limit`
+    tool_limits: dict[str, int]  
     default_tool_limit: int = 3
 
 
@@ -90,7 +90,9 @@ def build_agent(
     checkpointer: Any = None,
 ):
     specs = [t.spec() for t in registry.tools.values()]
-    bound = model.bind_tools(specs) if specs else model
+    # parallel_tool_calls is OpenAI-only; Gemini rejects it (extra extra calls are skipped in tools_node anyway).
+    extra = {"parallel_tool_calls": False} if type(model).__module__.startswith("langchain_openai") else {}
+    bound = model.bind_tools(specs, **extra) if specs else model
 
     async def model_node(state: AgentState) -> dict:
         if state["model_calls"] >= limits.max_model_calls:
