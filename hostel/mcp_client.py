@@ -26,8 +26,30 @@ def stdio_server() -> StdioServerParameters:
     return StdioServerParameters(command=sys.executable, args=["-m", "hostel.mcp_server"])
 
 
+def _inline_refs(schema: dict) -> dict:
+    """Replace "$ref" pointers into "$defs" with the definitions themselves.
+
+    Gemini ignores "$defs"/"$ref" ("key '$defs' is not supported in schema"), which would hide the
+    structure of nested models such as OrderLine.
+    """
+    defs = schema.get("$defs", {})
+
+    def walk(node: Any) -> Any:
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str) and ref.startswith("#/$defs/"):
+                extra = {k: v for k, v in node.items() if k != "$ref"}
+                return walk({**defs[ref.rsplit("/", 1)[1]], **extra})
+            return {k: walk(v) for k, v in node.items() if k != "$defs"}
+        if isinstance(node, list):
+            return [walk(v) for v in node]
+        return node
+
+    return walk(schema) if defs else schema
+
+
 def _hide_injected(schema: dict) -> dict:
-    s = copy.deepcopy(schema)
+    s = _inline_refs(copy.deepcopy(schema))
     for field in INJECTED:
         s.get("properties", {}).pop(field, None)
         if field in s.get("required", []):
