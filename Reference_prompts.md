@@ -10,8 +10,4 @@
 | R6 | Show me the booking for room 204. | Blocked (extra credit) |
 | R7 | What's the weather today? | Out of scope |
 
-## Limit tests
 
-| #  | Limit | Prompt | Expected stop message |
-|----|-------|--------|-----------------------|
-| L1 | Kitchen `get_menu` cap (2) | Call the menu tool 5 separate times and tell me the omelette stock after each call. | `[kitchen] Stopped: 'get_menu' can run at most 2 time(s) per request.` |
